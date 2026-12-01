@@ -1,4 +1,8 @@
 # Skeletor
+
+<p align="center">
+  <img src="assets/banner.png" alt="Skeletor — Project scaffolding, reimagined" width="100%" />
+</p>
 [![Crates.io](https://img.shields.io/crates/v/skeletor.svg)](https://crates.io/crates/skeletor)
 ![Build Status](https://github.com/theGeekist/skeletor/actions/workflows/CI.yml/badge.svg)
 [![codecov](https://codecov.io/gh/theGeekist/skeletor/branch/main/graph/badge.svg)](https://codecov.io/gh/theGeekist/skeletor)
