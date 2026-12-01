@@ -3,9 +3,12 @@
 <p align="center">
   <img src="assets/banner.png" alt="Skeletor — Project scaffolding, reimagined" width="100%" />
 </p>
-[![Crates.io](https://img.shields.io/crates/v/skeletor.svg)](https://crates.io/crates/skeletor)
-![Build Status](https://github.com/theGeekist/skeletor/actions/workflows/CI.yml/badge.svg)
-[![codecov](https://codecov.io/gh/theGeekist/skeletor/branch/main/graph/badge.svg)](https://codecov.io/gh/theGeekist/skeletor)
+
+<p align="center">
+  <a href="https://crates.io/crates/skeletor"><img src="https://img.shields.io/crates/v/skeletor.svg" alt="Crates.io" /></a>
+  <a href="https://github.com/theGeekist/skeletor/actions/workflows/CI.yml"><img src="https://github.com/theGeekist/skeletor/actions/workflows/CI.yml/badge.svg" alt="Build status" /></a>
+  <a href="https://codecov.io/gh/theGeekist/skeletor"><img src="https://codecov.io/gh/theGeekist/skeletor/branch/main/graph/badge.svg" alt="Coverage" /></a>
+</p>
 
 <p align="center">
   <strong>A blazing-fast Rust scaffolding tool.</strong><br>
