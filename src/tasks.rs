@@ -3,6 +3,7 @@ use ignore::gitignore::Gitignore;
 use log::{info, warn};
 use serde_yaml::Value;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Result of file and directory creation operations
@@ -91,63 +92,206 @@ pub fn traverse_structure(base: &Path, yaml: &Value) -> Result<Vec<Task>, Skelet
     Ok(tasks)
 }
 
-/// Creates files and directories as specified by tasks; logs progress and respects the overwrite flag.
+/// Resolve a prospective path through its existing ancestors. A dangling link
+/// is an error, not a missing file which may be created through the link.
+fn resolved_path(path: &Path) -> Result<PathBuf, SkeletorError> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    match fs::symlink_metadata(path) {
+        Ok(_) => fs::canonicalize(path)
+            .map_err(|e| SkeletorError::from_io_with_context(e, path.to_path_buf())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let parent = path
+                .parent()
+                .ok_or_else(|| SkeletorError::invalid_path(path.display().to_string()))?;
+            let name = path
+                .file_name()
+                .ok_or_else(|| SkeletorError::invalid_path(path.display().to_string()))?;
+            Ok(resolved_path(parent)?.join(name))
+        }
+        Err(e) => Err(SkeletorError::from_io_with_context(e, path.to_path_buf())),
+    }
+}
+
+fn metadata_if_present(path: &Path) -> Result<Option<fs::Metadata>, SkeletorError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => fs::metadata(path)
+            .map(Some)
+            .map_err(|e| SkeletorError::from_io_with_context(e, path.to_path_buf())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SkeletorError::from_io_with_context(e, path.to_path_buf())),
+    }
+}
+
+fn validate_task(task: &Task, boundary: Option<(&Path, &Path, bool)>) -> Result<(), SkeletorError> {
+    let (path, is_dir) = match task {
+        Task::Dir(path) => (path, true),
+        Task::File(path, _) => (path, false),
+    };
+    if let Some((root, physical_root, allow_external)) = boundary {
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| SkeletorError::invalid_path(path.display().to_string()))?;
+        if relative.components().any(|c| {
+            !matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        }) {
+            return Err(SkeletorError::invalid_path(path.display().to_string()));
+        }
+        let physical = resolved_path(path)?;
+        if !allow_external && !physical.starts_with(physical_root) {
+            return Err(SkeletorError::Config(format!(
+                "Path '{}' resolves outside output directory '{}'; use --allow-external-symlinks only for intentional links",
+                path.display(), root.display()
+            )));
+        }
+    }
+    if let Some(metadata) = metadata_if_present(path)? {
+        if (is_dir && !metadata.is_dir()) || (!is_dir && !metadata.is_file()) {
+            return Err(SkeletorError::Config(format!(
+                "Expected {} at '{}'",
+                if is_dir { "directory" } else { "regular file" },
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validate current paths without writing. The output root may itself be an
+/// explicitly chosen symlink. This is a preflight check, not a filesystem
+/// sandbox: concurrent changes to links or mounts remain the caller's concern.
+pub fn validate_tasks(
+    tasks: &[Task],
+    root: &Path,
+    allow_external_symlinks: bool,
+) -> Result<(), SkeletorError> {
+    let physical_root = resolved_path(root)?;
+    if let Some(metadata) = metadata_if_present(root)? {
+        if !metadata.is_dir() {
+            return Err(SkeletorError::Config(format!(
+                "Output '{}' is not a directory",
+                root.display()
+            )));
+        }
+    }
+    for task in tasks {
+        validate_task(task, Some((root, &physical_root, allow_external_symlinks)))?;
+    }
+    Ok(())
+}
+
+/// Create only missing directories, including implicit parents, and count
+/// actual creations rather than successful create_dir_all calls.
+fn ensure_directory(path: &Path, result: &mut CreationResult) -> Result<(), SkeletorError> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    if let Some(metadata) = metadata_if_present(path)? {
+        if metadata.is_dir() {
+            return Ok(());
+        }
+        return Err(SkeletorError::Config(format!(
+            "Expected directory at '{}'",
+            path.display()
+        )));
+    }
+    if let Some(parent) = path.parent() {
+        ensure_directory(parent, result)?;
+    }
+    match fs::create_dir(path) {
+        Ok(()) => {
+            result.dirs_created += 1;
+            info!("Created directory: {:?}", path);
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => {}
+        Err(e) => return Err(SkeletorError::from_io_with_context(e, path.to_path_buf())),
+    }
+    Ok(())
+}
+
+/// Low-level executor for callers supplying their own task paths. Such callers
+/// choose the filesystem boundary themselves. Errors are propagated; earlier
+/// successful operations are not rolled back.
+#[allow(dead_code)] // Public library API; the CLI uses the root-aware executor.
 pub fn create_files_and_directories(
     tasks: &[Task],
     overwrite: bool,
 ) -> Result<CreationResult, SkeletorError> {
-    let mut result = CreationResult::new();
+    execute_tasks(tasks, overwrite, None)
+}
 
+/// Apply tasks within an explicit output root. Internal symlinks are supported;
+/// external symlink destinations require explicit opt-in.
+pub fn create_files_and_directories_with_root(
+    tasks: &[Task],
+    overwrite: bool,
+    root: &Path,
+    allow_external_symlinks: bool,
+) -> Result<CreationResult, SkeletorError> {
+    validate_tasks(tasks, root, allow_external_symlinks)?;
+    let physical_root = resolved_path(root)?;
+    execute_tasks(
+        tasks,
+        overwrite,
+        Some((root, &physical_root, allow_external_symlinks)),
+    )
+}
+
+fn execute_tasks(
+    tasks: &[Task],
+    overwrite: bool,
+    boundary: Option<(&Path, &Path, bool)>,
+) -> Result<CreationResult, SkeletorError> {
+    let mut result = CreationResult::new();
     for (i, task) in tasks.iter().enumerate() {
+        validate_task(task, boundary)?;
         match task {
-            Task::Dir(path) => {
-                if let Err(e) = fs::create_dir_all(path) {
-                    warn!("Failed to create directory {:?}: {:?}", path, e);
-                } else {
-                    result.dirs_created += 1;
-                    info!("Created directory: {:?}", path);
-                }
-            }
+            Task::Dir(path) => ensure_directory(path, &mut result)?,
             Task::File(path, content) => {
-                let file_exists = path.exists();
-                
-                if !overwrite && file_exists {
-                    info!("Skipping file creation, already exists: {:?}", path);
+                let existed = metadata_if_present(path)?.is_some();
+                if existed && !overwrite {
                     result.files_skipped += 1;
                     result.skipped_files_list.push(path.display().to_string());
+                    info!("Skipping file creation, already exists: {:?}", path);
                 } else {
                     if let Some(parent) = path.parent() {
-                        if let Err(e) = fs::create_dir_all(parent) {
-                            warn!(
-                                "Failed to create parent directory for file {:?}: {:?}",
-                                path, e
-                            );
-                            continue;
-                        }
+                        ensure_directory(parent, &mut result)?;
                     }
-                    if let Err(e) = fs::write(path, content) {
-                        warn!("Failed to write file {:?}: {:?}", path, e);
+                    // Recheck after creating parents. create_new prevents overwriting
+                    // a newly appeared file when overwrite was not requested.
+                    validate_task(task, boundary)?;
+                    let mut options = fs::OpenOptions::new();
+                    options.write(true);
+                    if overwrite {
+                        options.create(true).truncate(true);
                     } else {
-                        result.files_created += 1;
-                        
-                        if overwrite && file_exists {
-                            result.files_overwritten += 1;
-                            result.overwritten_files_list.push(path.display().to_string());
-                            info!("Overwritten file: {:?}", path);
-                        } else {
-                            info!("Created file: {:?}", path);
-                        }
+                        options.create_new(true);
+                    }
+                    let mut file = options
+                        .open(path)
+                        .map_err(|e| SkeletorError::from_io_with_context(e, path.to_path_buf()))?;
+                    file.write_all(content.as_bytes())
+                        .map_err(|e| SkeletorError::from_io_with_context(e, path.to_path_buf()))?;
+                    result.files_created += 1; // Historical API: includes overwrites.
+                    if existed && overwrite {
+                        result.files_overwritten += 1;
+                        result
+                            .overwritten_files_list
+                            .push(path.display().to_string());
                     }
                 }
             }
         }
-
-        // **Log Progress Every 1000 Files to Avoid IO Overhead**
-        if i % 1000 == 0 && i > 0 {
+        if i > 0 && i % 1000 == 0 {
             info!("Processed {} out of {} tasks...", i, tasks.len());
         }
     }
-
     info!(
         "Task Complete: {} directories and {} files created.",
         result.dirs_created, result.files_created

@@ -78,10 +78,35 @@ pub fn apply_config(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<ApplyResult, SkeletorError> {
+    apply_config_with_options(
+        config,
+        target_dir,
+        ApplyOptions {
+            overwrite,
+            dry_run,
+            ..ApplyOptions::default()
+        },
+    )
+}
+
+/// Options for applying a template. External symlink destinations are opt-in.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ApplyOptions {
+    pub overwrite: bool,
+    pub dry_run: bool,
+    pub allow_external_symlinks: bool,
+}
+
+pub fn apply_config_with_options(
+    config: &SkeletorConfig,
+    target_dir: &Path,
+    options: ApplyOptions,
+) -> Result<ApplyResult, SkeletorError> {
     let start_time = Instant::now();
     let tasks = tasks::traverse_structure(target_dir, &config.directories)?;
-    
-    if dry_run {
+
+    if options.dry_run {
+        tasks::validate_tasks(&tasks, target_dir, options.allow_external_symlinks)?;
         // For dry run, just return the task count
         Ok(ApplyResult {
             files_created: 0,
@@ -90,8 +115,13 @@ pub fn apply_config(
             tasks_total: tasks.len(),
         })
     } else {
-        let result = tasks::create_files_and_directories(&tasks, overwrite)?;
-        
+        let result = tasks::create_files_and_directories_with_root(
+            &tasks,
+            options.overwrite,
+            target_dir,
+            options.allow_external_symlinks,
+        )?;
+
         Ok(ApplyResult {
             files_created: result.files_created,
             dirs_created: result.dirs_created,
@@ -133,6 +163,12 @@ pub fn build_cli() -> Command {
                     Arg::new("overwrite")
                         .long("overwrite")
                         .help("Overwrite existing files if they already exist (default: off)")
+                        .action(ArgAction::SetTrue),
+                )
+                .arg(
+                    Arg::new("allow_external_symlinks")
+                        .long("allow-external-symlinks")
+                        .help("Allow intentional symlinks to destinations outside the output directory")
                         .action(ArgAction::SetTrue),
                 )
                 .arg(

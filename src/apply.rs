@@ -1,7 +1,7 @@
 use crate::config::default_file_path;
 use crate::errors::SkeletorError;
 use crate::output::{DefaultReporter, Reporter, SimpleApplyResult};
-use crate::tasks::{create_files_and_directories, traverse_structure, Task};
+use crate::tasks::{create_files_and_directories_with_root, traverse_structure, validate_tasks, Task};
 use clap::ArgMatches;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use log::info;
@@ -110,6 +110,7 @@ struct ApplyConfig {
     pub input_path: std::path::PathBuf,
     pub output_dir: std::path::PathBuf,
     pub overwrite: bool,
+    pub allow_external_symlinks: bool,
     pub dry_run: bool,
     pub verbose: bool,
 }
@@ -125,6 +126,7 @@ impl ApplyConfig {
             input_path: default_file_path(matches.get_one::<String>("config")),
             output_dir,
             overwrite: *matches.get_one::<bool>("overwrite").unwrap_or(&false),
+            allow_external_symlinks: matches.get_flag("allow_external_symlinks"),
             dry_run: matches.get_flag("dry_run"),
             verbose: matches.get_flag("verbose"),
         }
@@ -167,6 +169,11 @@ pub fn run_apply(matches: &ArgMatches) -> Result<(), SkeletorError> {
     }
 
     if config.dry_run {
+        validate_tasks(
+            &filtered_tasks,
+            &config.output_dir,
+            config.allow_external_symlinks,
+        )?;
         display_dry_run_output(&filtered_tasks, config.verbose, &binary_files, &ignore_patterns);
     } else {
         let reporter = DefaultReporter::new();
@@ -177,7 +184,12 @@ pub fn run_apply(matches: &ArgMatches) -> Result<(), SkeletorError> {
             reporter.operation_start("apply", &format!("Creating {} tasks", filtered_tasks.len()));
         }
         
-        let creation_result = create_files_and_directories(&filtered_tasks, config.overwrite)?;
+        let creation_result = create_files_and_directories_with_root(
+            &filtered_tasks,
+            config.overwrite,
+            &config.output_dir,
+            config.allow_external_symlinks,
+        )?;
         let duration = start_time.elapsed();
         
         let apply_result = SimpleApplyResult::with_skipped_and_overwritten(

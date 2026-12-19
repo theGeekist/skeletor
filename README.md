@@ -86,6 +86,29 @@ skeletor apply my-template.yml --dry-run --verbose
 - `--dry-run` → Preview changes (default: off; summary by default)
 - `--verbose` → Show full operation listing (default: off; affects dry-run and apply output)
 - `--overwrite` → Overwrite existing files (default: off)
+- `--allow-external-symlinks` → Follow existing symlinks to destinations outside the selected output directory (default: off).
+
+**Apply semantics**
+
+- The explicitly selected output directory may itself be a symlink. Existing links
+  inside it are supported when their resolved destinations remain inside that
+  physical directory. Links to external destinations require the explicit option
+  above. Dangling links and file/directory conflicts are errors.
+- Dry runs validate the current output paths without writing. Apply rechecks paths
+  before execution. This is not a filesystem sandbox against concurrent changes
+  to symlinks, mounts or hard links; use a trusted output directory.
+- Directory counts include actual new directories, including missing implicit
+  parents. Existing directories do not count as creations. For compatibility,
+  the file count includes writes performed with `--overwrite`, which are also
+  reported separately.
+- A filesystem error returns a nonzero exit code rather than a successful
+  completion. Earlier successful writes are not rolled back.
+
+Library callers can use `apply_config_with_options` and
+`ApplyOptions { allow_external_symlinks: true, ..Default::default() }` when
+external links are intentional. The existing `apply_config` function uses
+the bounded default.
+
 
 ## Installation
 

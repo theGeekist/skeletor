@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - ReleaseDate
 
+### Fixed
+
+- Count only newly created directories during apply, including implicit parents.
+- Return filesystem errors instead of reporting a successful partial scaffold.
+- Reject dangling links and file/directory conflicts instead of following or silently skipping them.
+
+### Changed
+
+- Apply and dry-run validate resolved paths within the selected physical output
+  directory. Internal symlinks and explicitly selected output-root aliases remain
+  supported. Intentional external links require `--allow-external-symlinks`
+  or the corresponding library option.
+
+
 
 ## [Unreleased] - ReleaseDate
 
