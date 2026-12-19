@@ -120,11 +120,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             out: skeletor-macos-aarch64-apple-darwin
             npm_platform: darwin-arm64
-          - os: macos-14
+          - os: macos-15
             target: x86_64-apple-darwin
             out: skeletor-macos-x86_64-apple-darwin
             npm_platform: darwin-x64
@@ -217,7 +217,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish platform-specific package
-        if: ${{ matrix.npm_platform != '' }}
+        if: ${{ needs.preflight.outputs.publish_npm == 'true' && matrix.npm_platform != '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
@@ -263,7 +263,7 @@ jobs:
           gh release create "$TAG" --title "$TAG" --generate-notes
 
   publish-crates:
-    needs: [preflight, build-and-release]
+    needs: [preflight, create-release]
     if: ${{ needs.preflight.outputs.publish_crates == 'true' }}
     runs-on: ubuntu-latest
     steps:
