@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - ReleaseDate
 
+## [0.3.17] - ReleaseDate
+
 ### Fixed
 
 - Count only newly created directories during apply, including implicit parents.
@@ -24,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
-## [Unreleased] - ReleaseDate
+## [0.3.17] - ReleaseDate
 
 ## [0.3.16] - ReleaseDate
 
@@ -352,7 +354,8 @@ let result = apply_config(&config, Path::new("./output"), false, false)?;
 ```
 
 <!-- next-url -->
-[Unreleased]: https://github.com/theGeekist/skeletor/compare/v0.3.16...HEAD
+[Unreleased]: https://github.com/theGeekist/skeletor/compare/v0.3.17...HEAD
+[0.3.17]: https://github.com/theGeekist/skeletor/compare/v0.3.16...v0.3.17
 [0.3.16]: https://github.com/theGeekist/skeletor/compare/v0.3.15...v0.3.16
 [0.3.15]: https://github.com/theGeekist/skeletor/compare/v0.3.14...v0.3.15
 [0.3.14]: https://github.com/theGeekist/skeletor/compare/v0.3.13...v0.3.14
